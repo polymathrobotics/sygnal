@@ -8,6 +8,7 @@
   <author email="zeerekahmad@hotmail.com">Zeerek Ahmad</author>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>sygnal_dbc_cmake</buildtool_depend>
 
   <!-- The generated CAN message libraries. Depending on sygnal_dbc pulls all of them,
        so consumers that already declared <depend>sygnal_dbc</depend> keep working. -->
