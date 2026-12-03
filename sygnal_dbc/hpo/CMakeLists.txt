@@ -16,5 +16,5 @@ cmake_minimum_required(VERSION 3.8)
 project(dbc_sygnal_hpo VERSION 0.1.0 LANGUAGES C CXX)
 
 # Auto-generate + export a CAN message library for every *.dbc in this directory.
-include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/dbc_package.cmake)
+find_package(sygnal_dbc_cmake REQUIRED)
 dbc_package(PREFIX hpo)

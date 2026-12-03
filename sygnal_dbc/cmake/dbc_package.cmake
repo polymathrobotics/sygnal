@@ -19,8 +19,11 @@
 #
 #   cmake_minimum_required(VERSION 3.8)
 #   project(dbc_sygnal_mcm)
-#   include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/dbc_package.cmake)
+#   find_package(sygnal_dbc_cmake REQUIRED)
 #   dbc_package(PREFIX mcm)
+#
+# The sygnal_dbc_cmake package installs this file, so each package builds from its
+# own directory alone, as its apt package does.
 #
 # PREFIX is required to keep identical stems in sibling subsystems apart, since the
 # library name is also the C symbol prefix, C++ namespace and header directory:

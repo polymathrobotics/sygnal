@@ -18,12 +18,23 @@ project(sygnal_dbc VERSION 0.1.0 LANGUAGES CXX)
 # Umbrella package: depends on the sibling per-subsystem packages that own the generated
 # libraries, and keeps the aggregate view of the raw DBCs (database/ + SYGNAL_DBC_DIR).
 find_package(ament_cmake REQUIRED)
+find_package(sygnal_dbc_cmake REQUIRED)
+
+# Sibling directory name doubles as the library prefix and the package name suffix.
+set(_sygnal_dbc_directories cb cb_niro_dcan hpo io mcm vehicles)
+
+# Each subsystem package installs its raw DBCs to share/<package>/database. Read them from
+# there rather than the sibling source directories, so this package builds from its own
+# directory alone, as its apt package does.
+foreach(_directory IN LISTS _sygnal_dbc_directories)
+  find_package(dbc_sygnal_${_directory} REQUIRED)
+  get_filename_component(_dbc_dir_${_directory} "${dbc_sygnal_${_directory}_DIR}/../database" ABSOLUTE)
+endforeach()
 
 # Re-assemble the database/<subsystem>/<Name>.dbc layout SYGNAL_DBC_DIR points at.
-set(_sygnal_dbc_subsystems cb hpo io mcm vehicles)
-foreach(_subsystem IN LISTS _sygnal_dbc_subsystems)
+foreach(_subsystem cb hpo io mcm vehicles)
   install(
-    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../${_subsystem}/
+    DIRECTORY ${_dbc_dir_${_subsystem}}/
     DESTINATION share/${PROJECT_NAME}/database/${_subsystem}
     FILES_MATCHING PATTERN "*.dbc"
   )
@@ -32,7 +43,7 @@ endforeach()
 # Its own package (cb_niro_dcan/) since colcon will not descend into cb/, but the
 # installed layout keeps it where consumers expect it.
 install(
-  DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../cb_niro_dcan/
+  DIRECTORY ${_dbc_dir_cb_niro_dcan}/
   DESTINATION share/${PROJECT_NAME}/database/cb/niro_dcan
   FILES_MATCHING PATTERN "*.dbc"
 )
@@ -44,7 +55,6 @@ install(
 # unchanged by the split (cantools was already given --database-name <prefix>_<name>),
 # so existing consumers need no changes. New code should use <lib>/<lib>.hpp and link
 # dbc_sygnal_<subsystem>::<lib> directly.
-include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/dbc_package.cmake)
 
 set(_compat_include_dir ${CMAKE_CURRENT_BINARY_DIR}/compat_include)
 set(_compat_header_dir ${_compat_include_dir}/${PROJECT_NAME})
@@ -52,16 +62,11 @@ file(MAKE_DIRECTORY ${_compat_header_dir})
 
 add_library(${PROJECT_NAME} INTERFACE)
 
-# Sibling directory name doubles as the library prefix and the package name suffix.
-set(_sygnal_dbc_directories cb cb_niro_dcan hpo io mcm vehicles)
-
 foreach(_directory IN LISTS _sygnal_dbc_directories)
   set(_package "dbc_sygnal_${_directory}")
   set(_prefix "${_directory}")
 
-  find_package(${_package} REQUIRED)
-
-  file(GLOB _dbc_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../${_directory}/*.dbc")
+  file(GLOB _dbc_files CONFIGURE_DEPENDS "${_dbc_dir_${_directory}}/*.dbc")
   foreach(_dbc ${_dbc_files})
     dbc_library_name(_lib_name "${_prefix}" "${_dbc}")
     foreach(_extension h hpp)

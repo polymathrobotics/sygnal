@@ -21,6 +21,11 @@ Each package's `CMakeLists.txt` is a thin stub calling the shared `dbc_package()
 (`cmake/dbc_package.cmake`). The helper globs every `*.dbc` in the directory and produces
 one exported library per file, so **adding a new DBC needs no CMake changes**.
 
+The helper is its own package, `sygnal_dbc_cmake` in `cmake/`, which installs it. Each package
+finds it with `find_package(sygnal_dbc_cmake REQUIRED)` and lists it as a `<buildtool_depend>`, and
+the `sygnal_dbc` umbrella reads the DBCs each package installs rather than its siblings' sources.
+Every package builds from its own directory alone, as its apt package does, so none may reach into `../`.
+
 The library — and its C++ namespace, C-symbol prefix and header directory — is
 `<prefix>_<dbc file stem, lowercased>`:
 
