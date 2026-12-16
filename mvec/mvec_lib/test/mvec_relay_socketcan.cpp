@@ -411,7 +411,7 @@ struct ClosedLoopBus
       [this](std::unique_ptr<const polymath::socketcan::CanFrame> frame) { mvec.parse(*frame); });
     transport->setOnSendCallback([this, expected_request, reply](const polymath::socketcan::CanFrame & sent) {
       request_matched = sent.get_id() == expected_request.get_id() && sent.get_data() == expected_request.get_data();
-      // Delivered on the reception thread, so it cannot take the mutex the request holds during send()
+      // inject() queues the reply for the reception thread, so parse() waits for send() to return instead of deadlocking on the mutex the request holds
       transport->inject(reply);
     });
     transport->openSocket();
