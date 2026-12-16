@@ -34,7 +34,7 @@
 #endif
 
 #include "socketcan_adapter/can_frame.hpp"
-#include "socketcan_adapter/socketcan_adapter.hpp"
+#include "socketcan_adapter/in_memory_can_transport.hpp"
 #include "sygnal_can_interface_lib/crc8.hpp"
 #include "sygnal_can_interface_lib/sygnal_interface_socketcan.hpp"
 #include "sygnal_dbc/hpo_control.h"
@@ -124,11 +124,10 @@ polymath::socketcan::CanFrame buildMcmHeartbeat(uint8_t bus_address, uint8_t sub
   return makeFrame(MCM_HEARTBEAT_HEARTBEAT_FRAME_ID, buffer, MCM_HEARTBEAT_HEARTBEAT_LENGTH);
 }
 
-// SocketcanAdapter constructor stores config only; no socket is opened until openSocket() is called.
-// We never open a socket in this file, so these tests work without CAN being available.
-std::shared_ptr<polymath::socketcan::SocketcanAdapter> makeUnopenedAdapter()
+// The in-memory transport has no socket, so these tests work without CAN being available.
+std::shared_ptr<polymath::socketcan::InMemoryCanTransport> makeUnopenedAdapter()
 {
-  return std::make_shared<polymath::socketcan::SocketcanAdapter>("vcan0");
+  return std::make_shared<polymath::socketcan::InMemoryCanTransport>();
 }
 
 }  // namespace

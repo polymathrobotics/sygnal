@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-#include "socketcan_adapter/socketcan_adapter.hpp"
+#include "socketcan_adapter/can_transport.hpp"
 #include "sygnal_can_interface_lib/sygnal_command_interface.hpp"
 #include "sygnal_can_interface_lib/sygnal_hpo_interface.hpp"
 #include "sygnal_can_interface_lib/sygnal_mcm_interface.hpp"
@@ -89,7 +89,7 @@ class SygnalInterfaceSocketcan
 {
 public:
   /// @brief Constructor
-  /// @param socketcan_adapter Shared pointer to socketcan adapter for CAN communication
+  /// @param socketcan_adapter Shared pointer to the CAN transport used to send commands, such as a SocketcanAdapter
   /// @param mcm_ids Flat list of MCM endpoints to manage, each identified by bus and subsystem ID
   /// @param hpo_ids Flat list of HPO endpoints to manage, each identified by bus ID. Empty by
   ///                default; an empty list disables all HPO behavior. The constructor throws
@@ -97,7 +97,7 @@ public:
   ///                disjoint bus addresses are required to route CAN-ID-overloaded frames correctly
   ///                (see parse() comments).
   SygnalInterfaceSocketcan(
-    std::shared_ptr<socketcan::SocketcanAdapter> socketcan_adapter,
+    std::shared_ptr<socketcan::CanTransport> socketcan_adapter,
     const std::vector<McmId> & mcm_ids,
     const std::vector<HpoId> & hpo_ids = {});
 
@@ -204,7 +204,7 @@ public:
   std::optional<std::array<bool, HPO_NUM_INTERFACES>> get_hpo_interface_states(uint8_t bus_address) const;
 
 private:
-  std::shared_ptr<socketcan::SocketcanAdapter> socketcan_adapter_;
+  std::shared_ptr<socketcan::CanTransport> socketcan_adapter_;
   std::vector<SygnalMcmInterface> mcms_;
   std::vector<SygnalHpoInterface> hpos_;
   SygnalControlInterface control_interface_;
