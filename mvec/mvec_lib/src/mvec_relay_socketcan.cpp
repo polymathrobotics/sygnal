@@ -21,7 +21,7 @@
 namespace polymath::sygnal
 {
 
-MvecRelaySocketcan::MvecRelaySocketcan(std::shared_ptr<socketcan::SocketcanAdapter> socketcan_adapter)
+MvecRelaySocketcan::MvecRelaySocketcan(std::shared_ptr<socketcan::CanTransport> socketcan_adapter)
 : socketcan_adapter_(socketcan_adapter)
 , relay_impl_()
 {}

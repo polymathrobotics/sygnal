@@ -21,7 +21,7 @@
 #include <optional>
 
 #include "mvec_lib/mvec_relay.hpp"
-#include "socketcan_adapter/socketcan_adapter.hpp"
+#include "socketcan_adapter/can_transport.hpp"
 
 namespace polymath::sygnal
 {
@@ -42,8 +42,9 @@ struct MvecEndpoint
 class MvecRelaySocketcan
 {
 public:
-  /// @param socketcan_adapter Shared pointer to socketcan adapter for CAN communication
-  explicit MvecRelaySocketcan(std::shared_ptr<socketcan::SocketcanAdapter> socketcan_adapter);
+  /// @param socketcan_adapter Shared pointer to the CAN transport used to send requests.
+  /// Pass a SocketcanAdapter on hardware or an InMemoryCanTransport in tests.
+  explicit MvecRelaySocketcan(std::shared_ptr<socketcan::CanTransport> socketcan_adapter);
 
   /// @brief Parse incoming CAN frame and fulfill waiting promises
   /// @param frame CAN frame to parse
@@ -91,7 +92,7 @@ public:
   std::optional<MvecErrorStatusMessage> get_last_error_status() const;
 
 private:
-  std::shared_ptr<socketcan::SocketcanAdapter> socketcan_adapter_;
+  std::shared_ptr<socketcan::CanTransport> socketcan_adapter_;
   MvecRelay relay_impl_;
 
   std::optional<std::promise<MvecRelayQueryReply>> query_reply_promise_;

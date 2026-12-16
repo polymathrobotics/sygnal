@@ -14,9 +14,11 @@
 
 #include "mvec_lib/mvec_relay_socketcan.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -30,7 +32,7 @@
 
 #include "mvec_lib/core/mvec_constants.hpp"
 #include "socketcan_adapter/can_frame.hpp"
-#include "socketcan_adapter/socketcan_adapter.hpp"
+#include "socketcan_adapter/in_memory_can_transport.hpp"
 
 using std::chrono_literals::operator""ms;
 
@@ -67,10 +69,12 @@ static polymath::socketcan::CanFrame makePopulationReplyFrame()
   return createTestFrame(SPECIFIC_RESPONSE_ID.get_can_id(), {0x94, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x00});
 }
 
-static std::shared_ptr<polymath::socketcan::SocketcanAdapter> makeDummyAdapter()
+static std::shared_ptr<polymath::socketcan::InMemoryCanTransport> makeDummyAdapter()
 {
-  // Socket is never opened — send() fails silently, which is fine for testing promise logic
-  return std::make_shared<polymath::socketcan::SocketcanAdapter>("dummy_test_iface");
+  // Sent frames go to no hook, which is fine for testing promise logic
+  auto transport = std::make_shared<polymath::socketcan::InMemoryCanTransport>();
+  transport->openSocket();
+  return transport;
 }
 
 // ============================================================================
@@ -382,4 +386,81 @@ TEST_CASE("Concurrent parse and query calls don't crash", "[mvec_relay_socketcan
 
   query_thread.join();
   parse_thread.join();
+}
+
+// ============================================================================
+// Closed-loop tests: a request is answered over the in-memory bus
+// ============================================================================
+
+namespace
+{
+
+constexpr auto REPLY_TIMEOUT = 2000ms;
+
+/// A transport whose on-send hook plays the MVEC: it checks each request and injects the reply.
+/// The receive callback feeds the reply to parse() on the transport's reception thread.
+struct ClosedLoopBus
+{
+  using Transport = polymath::socketcan::InMemoryCanTransport;
+
+  ClosedLoopBus(const polymath::socketcan::CanFrame & expected_request, const polymath::socketcan::CanFrame & reply)
+  : transport(std::make_shared<Transport>())
+  , mvec(transport)
+  {
+    transport->setOnReceiveCallback(
+      [this](std::unique_ptr<const polymath::socketcan::CanFrame> frame) { mvec.parse(*frame); });
+    transport->setOnSendCallback([this, expected_request, reply](const polymath::socketcan::CanFrame & sent) {
+      request_matched = sent.get_id() == expected_request.get_id() && sent.get_data() == expected_request.get_data();
+      // Delivered on the reception thread, so it cannot take the mutex the request holds during send()
+      transport->inject(reply);
+    });
+    transport->openSocket();
+    transport->startReceptionThread();
+  }
+
+  ~ClosedLoopBus()
+  {
+    transport->joinReceptionThread();
+  }
+
+  std::shared_ptr<Transport> transport;
+  polymath::sygnal::MvecRelaySocketcan mvec;
+  std::atomic<bool> request_matched{false};
+};
+
+}  // namespace
+
+TEST_CASE("Closed loop: relay state request is answered over the bus", "[mvec_relay_socketcan][closed_loop]")
+{
+  polymath::sygnal::MvecRelay expected;
+  ClosedLoopBus bus(expected.getRelayQueryMessage(), makeQueryReplyFrame());
+
+  auto future = bus.mvec.get_relay_state();
+  REQUIRE(future.wait_for(REPLY_TIMEOUT) == std::future_status::ready);
+  REQUIRE(future.get().is_valid());
+  REQUIRE(bus.request_matched);
+}
+
+TEST_CASE("Closed loop: relay command is answered over the bus", "[mvec_relay_socketcan][closed_loop]")
+{
+  polymath::sygnal::MvecRelay expected;
+  expected.set_relay_in_command(0, 1);
+  ClosedLoopBus bus(expected.getRelayCommandMessage(), makeCommandReplyFrame());
+  bus.mvec.set_relay_in_command(0, 1);
+
+  auto future = bus.mvec.send_relay_command();
+  REQUIRE(future.wait_for(REPLY_TIMEOUT) == std::future_status::ready);
+  REQUIRE(future.get().is_valid());
+  REQUIRE(bus.request_matched);
+}
+
+TEST_CASE("Closed loop: population query is answered over the bus", "[mvec_relay_socketcan][closed_loop]")
+{
+  polymath::sygnal::MvecRelay expected;
+  ClosedLoopBus bus(expected.getPopulationQueryMessage(), makePopulationReplyFrame());
+
+  auto future = bus.mvec.get_relay_population();
+  REQUIRE(future.wait_for(REPLY_TIMEOUT) == std::future_status::ready);
+  REQUIRE(future.get().is_valid());
+  REQUIRE(bus.request_matched);
 }
