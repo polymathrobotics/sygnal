@@ -18,8 +18,17 @@ High-level asynchronous interface built on top of MvecRelay using SocketCAN. Eac
 colcon build --packages-select mvec_lib
 ```
 
+### Test the Package
+
+`MvecRelaySocketcan` takes a `socketcan::CanTransport`, so its tests use `InMemoryCanTransport` and need no CAN interface.
+Only the hardware test, which needs a real MVEC on `can0`, requires `CAN_AVAILABLE=1`.
+
+```bash
+colcon test --packages-select mvec_lib
+```
+
 ### Test the Package WITH Hardware
-Remove CAN_AVAILABLE=1 to run tests without can
+Set CAN_AVAILABLE=1 to also build and run the hardware test
 
 ```bash
 CAN_AVAILABLE=1 colcon test --packages-select mvec_lib
