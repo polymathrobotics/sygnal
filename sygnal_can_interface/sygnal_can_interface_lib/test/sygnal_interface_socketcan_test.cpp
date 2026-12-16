@@ -30,7 +30,6 @@ using Catch::Approx;
 #include <algorithm>
 #include <future>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -165,19 +164,17 @@ public:
   }
 
   /// Deliver a frame to the interface, as the device would.
-  /// Returns an error string if the transport rejected it, to mirror send().
-  std::optional<std::string> reply(const polymath::socketcan::CanFrame & frame)
+  /// Returns false if the transport rejected it.
+  bool reply(const polymath::socketcan::CanFrame & frame)
   {
-    if (!transport_.inject(frame)) {
-      return "transport closed";
-    }
-    return std::nullopt;
+    return transport_.inject(frame);
   }
 
-  size_t sentCount()
+  /// The frames the interface has sent so far, in order.
+  std::vector<polymath::socketcan::CanFrame> sent()
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    return sent_.size();
+    return sent_;
   }
 
 private:
@@ -227,11 +224,14 @@ TEST_CASE("SygnalInterfaceSocketcan in-memory integration tests", "[in_memory]")
 
     REQUIRE(result.success);
     REQUIRE(result.response_future.has_value());
-    REQUIRE(bus.sentCount() == 1);
+    {
+      const auto sent = bus.sent();
+      REQUIRE(sent.size() == 1);
+      REQUIRE(sent[0].get_id() == MCM_CONTROL_CONTROL_ENABLE_FRAME_ID);
+    }
 
     auto response_frame = createEnableResponseFrame(bus_id, interface_id, 1);
-    auto send_err = bus.reply(response_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(response_frame));
 
     auto status = result.response_future->wait_for(std::chrono::seconds(2));
     REQUIRE(status == std::future_status::ready);
@@ -256,11 +256,14 @@ TEST_CASE("SygnalInterfaceSocketcan in-memory integration tests", "[in_memory]")
 
     REQUIRE(result.success);
     REQUIRE(result.response_future.has_value());
-    REQUIRE(bus.sentCount() == 1);
+    {
+      const auto sent = bus.sent();
+      REQUIRE(sent.size() == 1);
+      REQUIRE(sent[0].get_id() == MCM_CONTROL_CONTROL_COMMAND_FRAME_ID);
+    }
 
     auto response_frame = createControlResponseFrame(bus_id, interface_id, static_cast<float>(control_value));
-    auto send_err = bus.reply(response_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(response_frame));
 
     auto status = result.response_future->wait_for(std::chrono::seconds(2));
     REQUIRE(status == std::future_status::ready);
@@ -283,11 +286,14 @@ TEST_CASE("SygnalInterfaceSocketcan in-memory integration tests", "[in_memory]")
 
     REQUIRE(result.success);
     REQUIRE(result.response_future.has_value());
-    REQUIRE(bus.sentCount() == 1);
+    {
+      const auto sent = bus.sent();
+      REQUIRE(sent.size() == 1);
+      REQUIRE(sent[0].get_id() == MCM_RELAY_RELAY_COMMAND_FRAME_ID);
+    }
 
     auto response_frame = createRelayResponseFrame(bus_id, subsystem_id, 1);
-    auto send_err = bus.reply(response_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(response_frame));
 
     auto status = result.response_future->wait_for(std::chrono::seconds(2));
     REQUIRE(status == std::future_status::ready);
@@ -307,8 +313,7 @@ TEST_CASE("SygnalInterfaceSocketcan in-memory integration tests", "[in_memory]")
     std::array<uint8_t, 5> interface_states = {1, 0, 1, 0, 1};
 
     auto heartbeat_frame = createHeartbeatFrame(bus_id, subsystem_id, system_state, interface_states);
-    auto send_err = bus.reply(heartbeat_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(heartbeat_frame));
 
     frame_received_future.wait_for(std::chrono::seconds(2));
 
@@ -334,8 +339,7 @@ TEST_CASE("SygnalInterfaceSocketcan in-memory integration tests", "[in_memory]")
     std::array<uint8_t, 5> interface_states = {0, 1, 0, 1, 0};
 
     auto heartbeat_frame = createHeartbeatFrame(bus_id, subsystem_id, system_state, interface_states);
-    auto send_err = bus.reply(heartbeat_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(heartbeat_frame));
 
     frame_received_future.wait_for(std::chrono::seconds(2));
 
@@ -416,11 +420,13 @@ TEST_CASE("SygnalInterfaceSocketcan arbitrary MCM IDs", "[in_memory]")
 
   REQUIRE(interface_adapter->openSocket());
 
-  // A non-default bus address with only some subsystems configured.
+  // Non-default, non-contiguous bus addresses with only some subsystems configured.
   // The heartbeat's subsystem_id field is 1 bit, so subsystems are limited to 0 and 1.
   constexpr uint8_t kCustomBusId = 3;
+  constexpr uint8_t kSecondCustomBusId = 7;
   const std::vector<polymath::sygnal::McmId> kCustomMcmIds{
     {kCustomBusId, 1},
+    {kSecondCustomBusId, 0},
   };
   auto sygnal_interface =
     std::make_unique<polymath::sygnal::SygnalInterfaceSocketcan>(interface_adapter, kCustomMcmIds);
@@ -438,22 +444,37 @@ TEST_CASE("SygnalInterfaceSocketcan arbitrary MCM IDs", "[in_memory]")
 
   SECTION("Heartbeat for a configured subsystem on a custom bus is parsed")
   {
-    constexpr uint8_t bus_id = kCustomBusId;
     constexpr uint8_t subsystem_id = 1;
     constexpr uint8_t system_state = static_cast<uint8_t>(polymath::sygnal::SygnalSystemState::MCM_CONTROL);
     std::array<uint8_t, 5> interface_states = {1, 1, 1, 1, 1};
 
-    auto heartbeat_frame = createHeartbeatFrame(bus_id, subsystem_id, system_state, interface_states);
-    REQUIRE_FALSE(bus.reply(heartbeat_frame).has_value());
+    REQUIRE(bus.reply(createHeartbeatFrame(kCustomBusId, subsystem_id, system_state, interface_states)));
+    REQUIRE(frame_received_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
 
-    frame_received_future.wait_for(std::chrono::seconds(2));
-
-    auto mcm_state_opt = sygnal_interface->get_sygnal_mcm_state(bus_id, subsystem_id);
+    auto mcm_state_opt = sygnal_interface->get_sygnal_mcm_state(kCustomBusId, subsystem_id);
     REQUIRE(mcm_state_opt.has_value());
     REQUIRE(mcm_state_opt.value() == polymath::sygnal::SygnalSystemState::MCM_CONTROL);
 
-    // Non-configured subsystem on same bus returns nullopt
-    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(bus_id, 0).has_value());
+    // The other configured entry has not sent a heartbeat, so it keeps its initial state
+    REQUIRE(sygnal_interface->get_sygnal_mcm_state(kSecondCustomBusId, 0).value() != mcm_state_opt.value());
+    // Unconfigured subsystem on a configured bus and unconfigured bus return nullopt
+    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(kCustomBusId, 0).has_value());
+    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(polymath::sygnal::SECONDARY_MCM_BUS_ADDRESS, 0).has_value());
+  }
+
+  SECTION("Heartbeat for a configured subsystem on a second custom bus is parsed")
+  {
+    constexpr uint8_t subsystem_id = 0;
+    constexpr uint8_t system_state = static_cast<uint8_t>(polymath::sygnal::SygnalSystemState::HUMAN_CONTROL);
+    std::array<uint8_t, 5> interface_states = {0, 0, 0, 0, 0};
+
+    REQUIRE(bus.reply(createHeartbeatFrame(kSecondCustomBusId, subsystem_id, system_state, interface_states)));
+    REQUIRE(frame_received_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+
+    auto mcm_state_opt = sygnal_interface->get_sygnal_mcm_state(kSecondCustomBusId, subsystem_id);
+    REQUIRE(mcm_state_opt.has_value());
+    REQUIRE(mcm_state_opt.value() == polymath::sygnal::SygnalSystemState::HUMAN_CONTROL);
+    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(kSecondCustomBusId, 1).has_value());
   }
 
   interface_adapter->joinReceptionThread();
