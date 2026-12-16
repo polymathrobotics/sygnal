@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // Always-on tests that exercise SygnalInterfaceSocketcan logic that does NOT require a real CAN interface:
-// constructor invariants and the parse() routing rules between HPO and MCM. End-to-end vcan tests live in
-// sygnal_interface_socketcan_test.cpp.
+// constructor invariants and the parse() routing rules between HPO and MCM. End-to-end tests on the in-memory
+// transport live in sygnal_interface_socketcan_test.cpp.
 
 #include <algorithm>
 #include <array>
@@ -34,7 +34,7 @@
 #endif
 
 #include "socketcan_adapter/can_frame.hpp"
-#include "socketcan_adapter/socketcan_adapter.hpp"
+#include "socketcan_adapter/in_memory_can_transport.hpp"
 #include "sygnal_can_interface_lib/crc8.hpp"
 #include "sygnal_can_interface_lib/sygnal_interface_socketcan.hpp"
 #include "sygnal_dbc/hpo_control.h"
@@ -124,18 +124,17 @@ polymath::socketcan::CanFrame buildMcmHeartbeat(uint8_t bus_address, uint8_t sub
   return makeFrame(MCM_HEARTBEAT_HEARTBEAT_FRAME_ID, buffer, MCM_HEARTBEAT_HEARTBEAT_LENGTH);
 }
 
-// SocketcanAdapter constructor stores config only; no socket is opened until openSocket() is called.
-// We never open a socket in this file, so these tests work without CAN being available.
-std::shared_ptr<polymath::socketcan::SocketcanAdapter> makeUnopenedAdapter()
+// The in-memory transport has no socket, so these tests work without CAN being available.
+std::shared_ptr<polymath::socketcan::InMemoryCanTransport> makeTransport()
 {
-  return std::make_shared<polymath::socketcan::SocketcanAdapter>("vcan0");
+  return std::make_shared<polymath::socketcan::InMemoryCanTransport>();
 }
 
 }  // namespace
 
 TEST_CASE("Constructor throws when an HPO and MCM share a bus address", "[sygnal_socketcan_routing]")
 {
-  auto adapter = makeUnopenedAdapter();
+  auto adapter = makeTransport();
   std::vector<polymath::sygnal::McmId> mcms{{1, 0}, {2, 0}};
   std::vector<polymath::sygnal::HpoId> hpos{{2}};  // collides with second MCM
 
@@ -144,7 +143,7 @@ TEST_CASE("Constructor throws when an HPO and MCM share a bus address", "[sygnal
 
 TEST_CASE("Constructor with empty hpo_ids preserves legacy behavior", "[sygnal_socketcan_routing]")
 {
-  auto adapter = makeUnopenedAdapter();
+  auto adapter = makeTransport();
   std::vector<polymath::sygnal::McmId> mcms{{1, 0}, {1, 1}};
 
   // Two-argument form (legacy) must still compile and not throw.
@@ -156,7 +155,7 @@ TEST_CASE("Constructor with empty hpo_ids preserves legacy behavior", "[sygnal_s
 
 TEST_CASE("parse() routes HPO heartbeat to HPO state and leaves MCM untouched", "[sygnal_socketcan_routing]")
 {
-  auto adapter = makeUnopenedAdapter();
+  auto adapter = makeTransport();
   std::vector<polymath::sygnal::McmId> mcms{{MCM_BUS, 0}};
   std::vector<polymath::sygnal::HpoId> hpos{{HPO_BUS}};
 
@@ -180,7 +179,7 @@ TEST_CASE("parse() routes HPO heartbeat to HPO state and leaves MCM untouched", 
 
 TEST_CASE("parse() routes MCM heartbeat to MCM state and leaves HPO untouched", "[sygnal_socketcan_routing]")
 {
-  auto adapter = makeUnopenedAdapter();
+  auto adapter = makeTransport();
   std::vector<polymath::sygnal::McmId> mcms{{MCM_BUS, 0}};
   std::vector<polymath::sygnal::HpoId> hpos{{HPO_BUS}};
 
@@ -209,7 +208,7 @@ TEST_CASE(
   // it first so the MCM-side parser never sees it. We verify by issuing an HPO ControlEnable (which arms the
   // HPO enable promise queue), then feeding back an HPO ControlEnableResponse via parse(), and asserting the
   // HPO future resolves — implying the MCM-side parser did not consume the frame.
-  auto adapter = makeUnopenedAdapter();
+  auto adapter = makeTransport();
   std::vector<polymath::sygnal::McmId> mcms{{MCM_BUS, 0}};
   std::vector<polymath::sygnal::HpoId> hpos{{HPO_BUS}};
 
@@ -244,7 +243,7 @@ TEST_CASE(
 
 TEST_CASE("sendHpoControlEnable to an unregistered bus address fails cleanly", "[sygnal_socketcan_routing]")
 {
-  auto adapter = makeUnopenedAdapter();
+  auto adapter = makeTransport();
   std::vector<polymath::sygnal::McmId> mcms{{MCM_BUS, 0}};
   std::vector<polymath::sygnal::HpoId> hpos{{HPO_BUS}};
 

@@ -25,7 +25,7 @@ namespace polymath::sygnal
 {
 
 SygnalInterfaceSocketcan::SygnalInterfaceSocketcan(
-  std::shared_ptr<socketcan::SocketcanAdapter> socketcan_adapter,
+  std::shared_ptr<socketcan::CanTransport> socketcan_adapter,
   const std::vector<McmId> & mcm_ids,
   const std::vector<HpoId> & hpo_ids)
 : socketcan_adapter_(socketcan_adapter)

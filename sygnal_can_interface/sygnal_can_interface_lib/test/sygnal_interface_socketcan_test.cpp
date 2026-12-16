@@ -29,10 +29,11 @@ using Catch::Approx;
 
 #include <algorithm>
 #include <future>
+#include <mutex>
 #include <string>
 #include <vector>
 
-#include "socketcan_adapter/socketcan_adapter.hpp"
+#include "socketcan_adapter/in_memory_can_transport.hpp"
 #include "sygnal_can_interface_lib/crc8.hpp"
 #include "sygnal_can_interface_lib/sygnal_interface_socketcan.hpp"
 #include "sygnal_dbc/mcm_control.h"
@@ -41,7 +42,6 @@ using Catch::Approx;
 
 namespace
 {
-constexpr const char * VCAN_INTERFACE = "vcan0";
 
 polymath::socketcan::CanFrame createEnableResponseFrame(uint8_t bus_id, uint8_t interface_id, uint8_t enable)
 {
@@ -150,21 +150,53 @@ polymath::socketcan::CanFrame createHeartbeatFrame(
   return frame;
 }
 
+/// Stands in for the device on the bus: records every frame the interface sends and injects its replies.
+class SimulatedBus
+{
+public:
+  explicit SimulatedBus(polymath::socketcan::InMemoryCanTransport & transport)
+  : transport_(transport)
+  {
+    transport_.setOnSendCallback([this](const polymath::socketcan::CanFrame & frame) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      sent_.push_back(frame);
+    });
+  }
+
+  /// Deliver a frame to the interface, as the device would.
+  /// Returns false if the transport rejected it.
+  bool reply(const polymath::socketcan::CanFrame & frame)
+  {
+    return transport_.inject(frame);
+  }
+
+  /// The frames the interface has sent so far, in order.
+  std::vector<polymath::socketcan::CanFrame> sent()
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sent_;
+  }
+
+private:
+  polymath::socketcan::InMemoryCanTransport & transport_;
+  std::mutex mutex_;
+  std::vector<polymath::socketcan::CanFrame> sent_;
+};
+
 }  // namespace
 
-TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
+TEST_CASE("SygnalInterfaceSocketcan in-memory integration tests", "[in_memory]")
 {
-  auto interface_adapter = std::make_shared<polymath::socketcan::SocketcanAdapter>(VCAN_INTERFACE);
-  auto simulator_adapter = std::make_shared<polymath::socketcan::SocketcanAdapter>(VCAN_INTERFACE);
+  auto interface_adapter = std::make_shared<polymath::socketcan::InMemoryCanTransport>();
+  SimulatedBus bus(*interface_adapter);
 
   REQUIRE(interface_adapter->openSocket());
-  REQUIRE(simulator_adapter->openSocket());
 
   const std::vector<polymath::sygnal::McmId> DEFAULT_MCM_IDS{
-    {DEFAULT_MCM_BUS_ADDRESS, 0},
-    {DEFAULT_MCM_BUS_ADDRESS, 1},
-    {SECONDARY_MCM_BUS_ADDRESS, 0},
-    {SECONDARY_MCM_BUS_ADDRESS, 1},
+    {polymath::sygnal::DEFAULT_MCM_BUS_ADDRESS, 0},
+    {polymath::sygnal::DEFAULT_MCM_BUS_ADDRESS, 1},
+    {polymath::sygnal::SECONDARY_MCM_BUS_ADDRESS, 0},
+    {polymath::sygnal::SECONDARY_MCM_BUS_ADDRESS, 1},
   };
   auto sygnal_interface =
     std::make_unique<polymath::sygnal::SygnalInterfaceSocketcan>(interface_adapter, DEFAULT_MCM_IDS);
@@ -174,8 +206,8 @@ TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
 
   REQUIRE(interface_adapter->setOnReceiveCallback(
     [&sygnal_interface, &frame_received_promise](std::unique_ptr<const polymath::socketcan::CanFrame> frame) {
-      frame_received_promise.set_value();
       sygnal_interface->parse(*frame);
+      frame_received_promise.set_value();
     }));
 
   REQUIRE(interface_adapter->startReceptionThread());
@@ -192,12 +224,14 @@ TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
 
     REQUIRE(result.success);
     REQUIRE(result.response_future.has_value());
-
-    // std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    {
+      const auto sent = bus.sent();
+      REQUIRE(sent.size() == 1);
+      REQUIRE(sent[0].get_id() == MCM_CONTROL_CONTROL_ENABLE_FRAME_ID);
+    }
 
     auto response_frame = createEnableResponseFrame(bus_id, interface_id, 1);
-    auto send_err = simulator_adapter->send(response_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(response_frame));
 
     auto status = result.response_future->wait_for(std::chrono::seconds(2));
     REQUIRE(status == std::future_status::ready);
@@ -222,12 +256,14 @@ TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
 
     REQUIRE(result.success);
     REQUIRE(result.response_future.has_value());
-
-    // std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    {
+      const auto sent = bus.sent();
+      REQUIRE(sent.size() == 1);
+      REQUIRE(sent[0].get_id() == MCM_CONTROL_CONTROL_COMMAND_FRAME_ID);
+    }
 
     auto response_frame = createControlResponseFrame(bus_id, interface_id, static_cast<float>(control_value));
-    auto send_err = simulator_adapter->send(response_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(response_frame));
 
     auto status = result.response_future->wait_for(std::chrono::seconds(2));
     REQUIRE(status == std::future_status::ready);
@@ -250,12 +286,14 @@ TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
 
     REQUIRE(result.success);
     REQUIRE(result.response_future.has_value());
-
-    // std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    {
+      const auto sent = bus.sent();
+      REQUIRE(sent.size() == 1);
+      REQUIRE(sent[0].get_id() == MCM_RELAY_RELAY_COMMAND_FRAME_ID);
+    }
 
     auto response_frame = createRelayResponseFrame(bus_id, subsystem_id, 1);
-    auto send_err = simulator_adapter->send(response_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(response_frame));
 
     auto status = result.response_future->wait_for(std::chrono::seconds(2));
     REQUIRE(status == std::future_status::ready);
@@ -275,10 +313,7 @@ TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
     std::array<uint8_t, 5> interface_states = {1, 0, 1, 0, 1};
 
     auto heartbeat_frame = createHeartbeatFrame(bus_id, subsystem_id, system_state, interface_states);
-    auto send_err = simulator_adapter->send(heartbeat_frame);
-    REQUIRE_FALSE(send_err.has_value());
-
-    // std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    REQUIRE(bus.reply(heartbeat_frame));
 
     frame_received_future.wait_for(std::chrono::seconds(2));
 
@@ -304,8 +339,7 @@ TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
     std::array<uint8_t, 5> interface_states = {0, 1, 0, 1, 0};
 
     auto heartbeat_frame = createHeartbeatFrame(bus_id, subsystem_id, system_state, interface_states);
-    auto send_err = simulator_adapter->send(heartbeat_frame);
-    REQUIRE_FALSE(send_err.has_value());
+    REQUIRE(bus.reply(heartbeat_frame));
 
     frame_received_future.wait_for(std::chrono::seconds(2));
 
@@ -377,22 +411,22 @@ TEST_CASE("SygnalInterfaceSocketcan vcan0 integration tests", "[vcan]")
 
   interface_adapter->joinReceptionThread();
   interface_adapter->closeSocket();
-  simulator_adapter->closeSocket();
 }
 
-TEST_CASE("SygnalInterfaceSocketcan arbitrary MCM IDs", "[vcan]")
+TEST_CASE("SygnalInterfaceSocketcan arbitrary MCM IDs", "[in_memory]")
 {
-  auto interface_adapter = std::make_shared<polymath::socketcan::SocketcanAdapter>(VCAN_INTERFACE);
-  auto simulator_adapter = std::make_shared<polymath::socketcan::SocketcanAdapter>(VCAN_INTERFACE);
+  auto interface_adapter = std::make_shared<polymath::socketcan::InMemoryCanTransport>();
+  SimulatedBus bus(*interface_adapter);
 
   REQUIRE(interface_adapter->openSocket());
-  REQUIRE(simulator_adapter->openSocket());
 
-  // Single bus with non-contiguous subsystem IDs
+  // Non-default, non-contiguous bus addresses with only some subsystems configured.
+  // The heartbeat's subsystem_id field is 1 bit, so subsystems are limited to 0 and 1.
+  constexpr uint8_t kCustomBusId = 3;
+  constexpr uint8_t kSecondCustomBusId = 7;
   const std::vector<polymath::sygnal::McmId> kCustomMcmIds{
-    {1, 0},
-    {1, 2},
-    {1, 5},
+    {kCustomBusId, 1},
+    {kSecondCustomBusId, 0},
   };
   auto sygnal_interface =
     std::make_unique<polymath::sygnal::SygnalInterfaceSocketcan>(interface_adapter, kCustomMcmIds);
@@ -402,33 +436,47 @@ TEST_CASE("SygnalInterfaceSocketcan arbitrary MCM IDs", "[vcan]")
 
   REQUIRE(interface_adapter->setOnReceiveCallback(
     [&sygnal_interface, &frame_received_promise](std::unique_ptr<const polymath::socketcan::CanFrame> frame) {
-      frame_received_promise.set_value();
       sygnal_interface->parse(*frame);
+      frame_received_promise.set_value();
     }));
 
   REQUIRE(interface_adapter->startReceptionThread());
 
-  SECTION("Heartbeat for configured subsystem ID 5 is parsed")
+  SECTION("Heartbeat for a configured subsystem on a custom bus is parsed")
   {
-    constexpr uint8_t bus_id = 1;
-    constexpr uint8_t subsystem_id = 5;
+    constexpr uint8_t subsystem_id = 1;
     constexpr uint8_t system_state = static_cast<uint8_t>(polymath::sygnal::SygnalSystemState::MCM_CONTROL);
     std::array<uint8_t, 5> interface_states = {1, 1, 1, 1, 1};
 
-    auto heartbeat_frame = createHeartbeatFrame(bus_id, subsystem_id, system_state, interface_states);
-    REQUIRE_FALSE(simulator_adapter->send(heartbeat_frame).has_value());
+    REQUIRE(bus.reply(createHeartbeatFrame(kCustomBusId, subsystem_id, system_state, interface_states)));
+    REQUIRE(frame_received_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
 
-    frame_received_future.wait_for(std::chrono::seconds(2));
-
-    auto mcm_state_opt = sygnal_interface->get_sygnal_mcm_state(bus_id, subsystem_id);
+    auto mcm_state_opt = sygnal_interface->get_sygnal_mcm_state(kCustomBusId, subsystem_id);
     REQUIRE(mcm_state_opt.has_value());
     REQUIRE(mcm_state_opt.value() == polymath::sygnal::SygnalSystemState::MCM_CONTROL);
 
-    // Non-configured subsystem on same bus returns nullopt
-    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(bus_id, 1).has_value());
+    // The other configured entry has not sent a heartbeat, so it keeps its initial state
+    REQUIRE(sygnal_interface->get_sygnal_mcm_state(kSecondCustomBusId, 0).value() != mcm_state_opt.value());
+    // Unconfigured subsystem on a configured bus and unconfigured bus return nullopt
+    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(kCustomBusId, 0).has_value());
+    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(polymath::sygnal::SECONDARY_MCM_BUS_ADDRESS, 0).has_value());
+  }
+
+  SECTION("Heartbeat for a configured subsystem on a second custom bus is parsed")
+  {
+    constexpr uint8_t subsystem_id = 0;
+    constexpr uint8_t system_state = static_cast<uint8_t>(polymath::sygnal::SygnalSystemState::HUMAN_CONTROL);
+    std::array<uint8_t, 5> interface_states = {0, 0, 0, 0, 0};
+
+    REQUIRE(bus.reply(createHeartbeatFrame(kSecondCustomBusId, subsystem_id, system_state, interface_states)));
+    REQUIRE(frame_received_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+
+    auto mcm_state_opt = sygnal_interface->get_sygnal_mcm_state(kSecondCustomBusId, subsystem_id);
+    REQUIRE(mcm_state_opt.has_value());
+    REQUIRE(mcm_state_opt.value() == polymath::sygnal::SygnalSystemState::HUMAN_CONTROL);
+    REQUIRE_FALSE(sygnal_interface->get_sygnal_mcm_state(kSecondCustomBusId, 1).has_value());
   }
 
   interface_adapter->joinReceptionThread();
   interface_adapter->closeSocket();
-  simulator_adapter->closeSocket();
 }
